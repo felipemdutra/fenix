@@ -1,0 +1,17 @@
+
+*.bin
+*.elf
+*.iso
+*.o
+
+# created in make
+grub.cfg
+
+build/
+iso/
+
+compile_commands.json
+
+.vscode/
+.idea/
+
