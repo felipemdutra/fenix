@@ -9,9 +9,6 @@ CHECKSUM equ -(MAGIC + FLAGS)
 ; use this to subtract virtual addresses to get physical addresses
 KVIRTUAL_OFFSET equ 0xC0000000
 
-MMAP_LENGTH_OFFSET equ 0x2C ; offset into the multiboot info structure for mmap_length
-MMAP_ADDR_OFFSET   equ 0x30 ; offset into the multiboot info structure for mmap_addr
-
 section .multiboot
 
 dd MAGIC
@@ -20,8 +17,7 @@ dd CHECKSUM
 
 section .data
 
-mmap_len:  dd 0
-mmap_addr: dd 0
+multiboot_info_ptr: dd 0
 
 section .bss
 
@@ -33,7 +29,13 @@ stack_top:
 align 4096
 page_dir:
 	resb 4096
-page_table:
+page_table1:
+	resb 4096
+page_table2:
+	resb 4096
+page_table3:
+	resb 4096
+page_table4:
 	resb 4096
 
 section .bootstrap_higher_half.text
@@ -49,45 +51,52 @@ global _start
 _start:
 	; save the relevant multiboot info structure's variables
 	; in our case, just mmap_length and mmap_addr
-	mov eax, [ebx + MMAP_LENGTH_OFFSET]
-	mov [mmap_len  - KVIRTUAL_OFFSET], eax
+	mov [multiboot_info_ptr - KVIRTUAL_OFFSET], ebx
 
-	mov eax, [ebx + MMAP_ADDR_OFFSET]
-	mov [mmap_addr - KVIRTUAL_OFFSET], eax
+	mov ecx, 4 ; we'll map 4 tables
+	mov edi, page_table1 - KVIRTUAL_OFFSET ; physical address of the first table
+	mov esi, 0 ; first address to map
 
-	mov edi, page_table - KVIRTUAL_OFFSET ; page table's physical address
-	mov esi, 0                            ; first address to map
-	mov ecx, 1023
+.setup_tables:
+	push ecx      ; save the table's number
+	mov ecx, 1024 ; number of entries to map
 
-.maploop:
-	cmp esi, KVIRTUAL_END - KVIRTUAL_OFFSET 
-	jge .done_mapping
-	
-	mov edx, esi
+	.map_entries:
+		mov edx, esi
+		or  edx, 0x003
+		mov [edi], edx ; add entry to table
 
-	; TODO: mark .text and .rodata as non-writable
-	or  edx, 0x003
-	mov dword [edi], edx
+		add esi, 4096  ; skip to the next page to map
+		add edi, 4     ; skip to the next table entry
+		loop .map_entries
 
-.skip_entry:
-	add esi, 4096
-	add edi, 4
-	loop .maploop
+	pop ecx        ; get next table to index
+	loop .setup_tables
 
 .done_mapping:
 	; map vga text buffer
 	mov esi, 0xB8000
-	mov edi, page_table - KVIRTUAL_OFFSET + 1023*4
+	mov edi, page_table1 - KVIRTUAL_OFFSET + 1023*4
 
 	mov edx, esi
 	or  edx, 0x003  ; set writable flag
 
 	mov dword [edi], edx
 
-	; map the page table to both virtual addresses 0x00000000 and 0xC0000000
-	mov edi, page_table - KVIRTUAL_OFFSET + 0x003
+.setup_pagedir:
+	; map the first page table to both virtual addresses 0x00000000 and 0xC0000000
+	mov edi, page_table1 - KVIRTUAL_OFFSET + 0x003
 	mov dword [page_dir - KVIRTUAL_OFFSET +   0*4], edi
 	mov dword [page_dir - KVIRTUAL_OFFSET + 768*4], edi
+
+	mov edi, page_table2 - KVIRTUAL_OFFSET + 0x003
+	mov dword [page_dir - KVIRTUAL_OFFSET + 769*4], edi
+
+	mov edi, page_table3 - KVIRTUAL_OFFSET + 0x003
+	mov dword [page_dir - KVIRTUAL_OFFSET + 770*4], edi
+
+	mov edi, page_table4 - KVIRTUAL_OFFSET + 0x003
+	mov dword [page_dir - KVIRTUAL_OFFSET + 771*4], edi
 	
 	; set cr3 to point to our page directory
 	mov ecx, page_dir - KVIRTUAL_OFFSET	
@@ -116,8 +125,9 @@ section .text
 	call load_gdt
 	call load_idt	
 
-	push dword [mmap_len]
-	push dword [mmap_addr]
+	mov eax, [multiboot_info_ptr]
+	add eax, KVIRTUAL_OFFSET
+	push eax
 	call kmain
 
 	cli	
