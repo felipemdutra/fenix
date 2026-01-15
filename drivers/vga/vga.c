@@ -98,6 +98,20 @@ void tty_writestr(const char *str)
 	tty_write(str, strlen(str));
 }
 
+void tty_writehex(uint32_t hex)
+{
+	const char hex_digits[] = "0123456789ABCDEF";
+	char buf[12];
+	buf[0] = '0';
+	buf[1] = 'x';
+
+	for (int i = 7; i >= 0; --i)
+		buf[2 + (7 - i)] = hex_digits[(hex >> (i * 4)) & 0xF];
+	buf[10] = '\n';
+	buf[10] = '\0';
+	tty_writestr(buf);
+}
+
 void tty_run()
 {
 	while (1) {

@@ -12,9 +12,7 @@ enum vga_color {
 	VGA_COLOR_BLACK = 0,
 	VGA_COLOR_BLUE = 1,
 	VGA_COLOR_GREEN = 2,
-	VGA_COLOR_CYAN = 3,
-	VGA_COLOR_RED = 4,
-	VGA_COLOR_MAGENTA = 5,
+	VGA_COLOR_CYAN = 3, VGA_COLOR_RED = 4, VGA_COLOR_MAGENTA = 5,
 	VGA_COLOR_BROWN = 6,
 	VGA_COLOR_LIGHT_GREY = 7,
 	VGA_COLOR_DARK_GREY = 8,
@@ -38,6 +36,8 @@ void tty_putc(char c);
 void tty_write(const char *data, size_t size);
 
 void tty_writestr(const char *str);
+
+void tty_writehex(uint32_t hex);
 
 void tty_run();
 
