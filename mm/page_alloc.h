@@ -6,6 +6,17 @@
 #define MAXORDER 10   // biggest a block can be is 2^MAXORDER
 #define PAGESIZE 4096 // page size in bytes
 
+#define __flush_tlb() do { \
+	uint32_t tmp; \
+	__asm__ volatile("mov %%cr3, %0; mov %0, %%cr3" : "=r"(tmp) :: "memory"); \
+} while (0)
+
+#define ALIGN(addr, a) \
+	((typeof(addr))(((uintptr_t)(addr) + (a) - 1) & ~((uintptr_t)(a) - 1)))
+
+#define ALIGN_DOWN(addr, a) \
+	((typeof(addr))((uintptr_t)(addr) & ~((uintptr_t)(a) - 1)))
+
 typedef uintptr_t phys_addr_t;
 
 /**
@@ -27,11 +38,10 @@ void init_pmm(phys_addr_t mmap_addr, uint32_t mmap_len);
  */
 void *alloc_pages(uint32_t order);
 
-// TODO
 /**
  * free_pages() - marks a contiguous number of pages as free
  * @page: a pointer to the first page to free
- * @order: 
+ * @order: the size of the memory block to return (e.g. 2^order)
  */
 void free_pages(void *page, uint32_t order);
 

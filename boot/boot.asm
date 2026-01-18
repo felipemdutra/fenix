@@ -27,10 +27,12 @@ stack_bottom:
 stack_top:
 
 align 4096
-global boot_page_dir
-boot_page_dir:
+global kpgd
+kpgd:			; page directory
 	resb 4096
-boot_page_table:
+page_table1:
+	resb 4096
+page_table2:
 	resb 4096
 
 section .bootstrap_higher_half.text
@@ -47,26 +49,30 @@ _start:
 	; save the multiboot info pointer
 	mov [multiboot_info_ptr - KVIRTUAL_OFFSET], ebx
 
-	mov edi, boot_page_table - KVIRTUAL_OFFSET ; physical address of the first entry
-	mov ecx, 1023 ; number of addresses to map
+	mov edi, page_table1 - KVIRTUAL_OFFSET ; physical address of the first entry
+	mov ecx, 2 ; number of page tables to fill
 	mov esi, 0 ; first address to map
 
-.maptable:
-	cmp esi, KVIRTUAL_END - KVIRTUAL_OFFSET
-	jge .done_mapping
+.setup_tables:
+	push ecx ; save the current table's index
+	mov ecx, 1024 ; number of addresses to map
 
+.maploop:
 	mov edx, esi
 	or  edx, 0x003
 	mov [edi], edx ; add entry to table
 
 	add esi, 4096  ; skip to the next page to map
 	add edi, 4     ; skip to the next table entry
-	loop .maptable
+	loop .maploop
+
+	pop ecx
+	loop .setup_tables
 
 .done_mapping:
 	; map vga text buffer
 	mov esi, 0xB8000
-	mov edi, boot_page_table - KVIRTUAL_OFFSET + 1023*4
+	mov edi, page_table1 - KVIRTUAL_OFFSET + 1023*4
 
 	mov edx, esi
 	or  edx, 0x003  ; set writable flag
@@ -75,13 +81,18 @@ _start:
 
 .setup_pagedir:
 	; map the first page table to both virtual addresses 0x00000000 and 0xC0000000
-	mov edi, boot_page_table - KVIRTUAL_OFFSET
+	mov edi, page_table1 - KVIRTUAL_OFFSET
 	or  edi, 0x003
-	mov dword [boot_page_dir - KVIRTUAL_OFFSET +   0*4], edi
-	mov dword [boot_page_dir - KVIRTUAL_OFFSET + 768*4], edi
+	mov dword [kpgd - KVIRTUAL_OFFSET +   0*4], edi
+	mov dword [kpgd - KVIRTUAL_OFFSET + 768*4], edi
+
+	; higher half map the second table
+	mov edi, page_table2 - KVIRTUAL_OFFSET
+	or  edi, 0x003
+	mov dword [kpgd - KVIRTUAL_OFFSET + 769*4], edi
 
 	; set cr3 to point to our page directory
-	mov ecx, boot_page_dir - KVIRTUAL_OFFSET
+	mov ecx, kpgd - KVIRTUAL_OFFSET
 	mov cr3, ecx
 
 	; enable paging and the write-protect bit
@@ -95,7 +106,7 @@ _start:
 section .text
 .higher_half:
 	; unmap identity
-	mov dword [boot_page_dir + 0*4], 0
+	mov dword [kpgd + 0*4], 0
 
 	; force TLB flush
 	mov ecx, cr3

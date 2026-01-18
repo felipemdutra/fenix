@@ -7,17 +7,6 @@
 #define REGION_USABLE    1
 #define PRESENT_WRITABLE 0x003
 
-#define reload_cr3() do { \
-	uint32_t tmp; \
-	__asm__ volatile("mov %%cr3, %0; mov %0, %%cr3" : "=r"(tmp) :: "memory"); \
-} while (0)
-
-#define ALIGNU(addr, a) \
-	((typeof(addr))(((uintptr_t)(addr) + (a) - 1) & ~((uintptr_t)(a) - 1)))
-
-#define ALIGND(addr, a) \
-	((typeof(addr))((uintptr_t)(addr) & ~((uintptr_t)(a) - 1)))
-
 #define KVIRTUAL_OFFSET 0xC0000000
 
 extern char KVIRTUAL_END[];
@@ -36,7 +25,7 @@ struct page_alloc {
 	struct free_block *free[MAXORDER + 1];
 };
 
-extern uint32_t boot_page_dir[1024];               // defined in boot.asm
+extern uint32_t kpgd[1024];               // defined in boot.asm
 static uint32_t page_table[1024] __attribute__((aligned(4096))) = {0};
 
 // This is a very specific virtual address, chosen because it's position in the
@@ -55,7 +44,7 @@ static void temp_map(phys_addr_t addr)
 	uint32_t entry = addr | 0x003;
 
 	page_table[pti] = entry;
-	reload_cr3();
+	__flush_tlb();
 }
 
 static uint32_t find_max_order(uint32_t npages)
@@ -99,8 +88,7 @@ static void add_region(phys_addr_t base, size_t len)
 	}
 }
 
-static bool is_block_free(phys_addr_t addr, uint32_t order)
-{
+static bool is_block_free(phys_addr_t addr, uint32_t order) {
 	if (!addr)
 		return false;
 
@@ -136,15 +124,15 @@ static void remove_from_freelist(phys_addr_t addr, uint32_t order)
 		if (addr != cur) {
 			prev = cur;
 			temp_map(cur);
-			cur = tmp->nxt;
+			cur = (uintptr_t)tmp->nxt;
 			continue;
 		}
 
 		if (prev) {
 			temp_map(cur);
-			phys_addr_t cur_nxt = tmp->nxt;
+			phys_addr_t cur_nxt = (uintptr_t)tmp->nxt;
 			temp_map(prev);
-			tmp->nxt = cur_nxt;
+			tmp->nxt = (struct free_block*)cur_nxt;
 		} else {
 			temp_map(cur);
 			allocator.free[order] = tmp->nxt;
@@ -157,7 +145,7 @@ static void remove_from_freelist(phys_addr_t addr, uint32_t order)
 void init_pmm(phys_addr_t mmap_addr, uint32_t mmap_len)
 {
 	const uint32_t pdi = (TEMP_MAP_ADDR >> 22) & 0x3FF;
-	boot_page_dir[pdi] = ((uint32_t)page_table - KVIRTUAL_OFFSET) | 0x003;
+	kpgd[pdi] = ((uint32_t)page_table - KVIRTUAL_OFFSET) | 0x003;
 	uint8_t *cur = (uint8_t*)(mmap_addr + KVIRTUAL_OFFSET);
 	uint8_t *end = cur + mmap_len;
 
@@ -173,14 +161,15 @@ void init_pmm(phys_addr_t mmap_addr, uint32_t mmap_len)
 			goto skip_entry;
 
 		// align region start and end to page boundaries
-		uintptr_t rbase = ALIGNU(entry->addr, PAGESIZE);
-		uintptr_t rend  = ALIGND(entry->addr + entry->len, PAGESIZE);
+		uintptr_t rbase = ALIGN(entry->addr, PAGESIZE);
+		uintptr_t rend  = ALIGN_DOWN(entry->addr + entry->len,
+					     PAGESIZE);
 
 		if (rend < KPHYS_END)
 			goto skip_entry;
 		if (rbase < KPHYS_END)
 			// must be page aligned
-			rbase = ALIGNU(KPHYS_END, PAGESIZE);
+			rbase = ALIGN(KPHYS_END, PAGESIZE);
 
 		size_t rlen = rend - rbase;
 		
@@ -274,7 +263,7 @@ void *alloc_pages(uint32_t order)
 
 	// now retaddr is the starting physical address of the block we want to
 	// return
-	phys_addr_t retaddr = allocator.free[cur_order];
+	phys_addr_t retaddr = (phys_addr_t)allocator.free[cur_order];
 	// temporarily map it
 	temp_map(retaddr);
 
@@ -291,7 +280,7 @@ void *alloc_pages(uint32_t order)
 
 void free_pages(void *page, uint32_t order)
 {
-	phys_addr_t addr = page;
+	phys_addr_t addr = (phys_addr_t)page;
 
 	if (!page)
 		return;
@@ -313,6 +302,8 @@ void free_pages(void *page, uint32_t order)
 	temp_map(addr);
 	struct free_block *f = (struct free_block*)TEMP_MAP_ADDR;
 	f->nxt = allocator.free[order];
-	allocator.free[order] = addr;        // store physical address
+
+	// store physical address as a pointer to a free block
+	allocator.free[order] = (struct free_block*)addr;
 }
 
