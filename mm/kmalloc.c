@@ -11,11 +11,7 @@
 #define KVIRTUAL_OFFSET 0xC0000000
 #endif
 
-#define HEAP_START	0xC0800000
-#define HEAP_SIZE	0x01000000
-#define HEAP_END	(HEAP_START + HEAP_SIZE)
 #define NUMSIZES        10	/* number of different sizes of buckets */
-#define NUMPGTABLES	4	/* 4 tables cover exactly 16 MiB */
 
 extern uintptr_t kpgd[1024];
 
@@ -32,7 +28,7 @@ struct free_block {
  */
 struct heap_struct {
 	struct free_block *free[NUMSIZES];
-	struct page_table tables[NUMPGTABLES];
+	struct page_table tables[NUM_HEAP_PGTABLES];
 	void *next;
 	size_t sizes[NUMSIZES];
 };
@@ -155,12 +151,14 @@ void *kmalloc(size_t size)
 	 * We do size + sizeof(uint32_t) because we need space for the returned
 	 * address's metadata (which is just it's size bucket)
 	 */
-	for (size_t i = 0; i < blocks_per_page; i += size + sizeof(uint32_t)) {
+	for (size_t i = 0; i < blocks_per_page; ++i) {
+		size_t offset = i * (size + sizeof(uint32_t));
+
 		/* write the header */
-		*((uint32_t*)((uint8_t*)addr + i)) = blocksize;
+		*((uint32_t*)((uint8_t*)addr + offset)) = blocksize;
 
 		struct free_block *block = (struct free_block*)((uint8_t*)addr
-				+ i + sizeof(uint32_t));
+				+ offset + sizeof(uint32_t));
 
 		block->next =
 			(heap.free[blocksize]) ? heap.free[blocksize] : NULL;
